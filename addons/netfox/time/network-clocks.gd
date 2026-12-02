@@ -6,8 +6,9 @@ class_name NetworkClocks
 class SystemClock:
 	var offset: float = 0.
 
+	# High resolution and never jumps, unlike the system time
 	func get_raw_time() -> float:
-		return Time.get_unix_time_from_system()
+		return Time.get_ticks_usec() / 1000000.0
 
 	func get_time() -> float:
 		return get_raw_time() + offset
@@ -20,10 +21,6 @@ class SystemClock:
 
 class SteppingClock:
 	var time: float = 0.
-	var last_step: float = get_raw_time()
-
-	func get_raw_time() -> float:
-		return Time.get_unix_time_from_system()
 
 	func get_time() -> float:
 		return time
@@ -32,12 +29,8 @@ class SteppingClock:
 		time += p_offset
 
 	func set_time(p_time: float) -> void:
-		last_step = get_raw_time()
 		time = p_time
 
-	func step(p_multiplier: float = 1.) -> void:
-		var current_step := get_raw_time()
-		var step_duration := current_step - last_step
-		last_step = current_step
-
-		adjust(step_duration * p_multiplier)
+	# Advances by the given frame time, times the clock stretch
+	func advance(p_seconds: float, p_multiplier: float = 1.) -> void:
+		time += p_seconds * p_multiplier
