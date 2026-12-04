@@ -172,6 +172,8 @@ var _mutated_nodes: Dictionary = {}
 
 var _earliest_input := -1
 var _earliest_state := -1
+var _earliest_input_subjects: Array = []
+var _earliest_state_subjects: Array = []
 
 const _STAGE_BEFORE := "B"
 const _STAGE_PREPARE := "P"
@@ -196,6 +198,8 @@ func reset() -> void:
 	_history_floor = 0
 	_earliest_input = -1
 	_earliest_state = -1
+	_earliest_input_subjects = []
+	_earliest_state_subjects = []
 	_simulated_nodes.clear()
 	_mutated_nodes.clear()
 
@@ -407,14 +411,30 @@ func _rollback() -> void:
 
 	# Limit number of rollback ticks
 	if to - from > history_limit:
-		_logger.warning(
-			"Trying to run rollback for ticks %d to %d, past the history limit of %d",
-			[from, to, history_limit]
-		)
+		# Name the subjects whose data reaches furthest back, if the range
+		# was driven by the earliest ingested input or state
+		var earliest_subjects: Array = []
+		if from == _earliest_input:
+			earliest_subjects = _earliest_input_subjects
+		elif from == _earliest_state:
+			earliest_subjects = _earliest_state_subjects
+
+		if earliest_subjects.is_empty():
+			_logger.warning(
+				"Trying to run rollback for ticks %d to %d, past the history limit of %d",
+				[from, to, history_limit]
+			)
+		else:
+			_logger.warning(
+				"Trying to run rollback for ticks %d to %d, past the history limit of %d, earliest data from %s",
+				[from, to, history_limit, earliest_subjects]
+			)
 		from = NetworkTime.tick - history_limit
 
 	_earliest_input = -1
 	_earliest_state = -1
+	_earliest_input_subjects = []
+	_earliest_state_subjects = []
 
 	# for tick in from .. to:
 	_rollback_from = from
@@ -473,6 +493,7 @@ func _handle_input(snapshot: _Snapshot) -> void:
 	if _earliest_input < 0 or snapshot.tick < _earliest_input:
 		_logger.trace("Ingested input @%d, earliest @%d->@%d", [snapshot.tick, _earliest_input, snapshot.tick])
 		_earliest_input = snapshot.tick
+		_earliest_input_subjects = snapshot.get_subjects()
 	else:
 		_logger.trace("Ingested input @%d, earliest @%d->@%d", [snapshot.tick, _earliest_input, _earliest_input])
 
@@ -482,6 +503,7 @@ func _handle_state(snapshot: _Snapshot) -> void:
 	if _earliest_state < 0 or snapshot.tick < _earliest_state:
 		_logger.trace("Ingested state @%d, latest @%d->@%d", [snapshot.tick, _earliest_state, snapshot.tick])
 		_earliest_state = snapshot.tick
+		_earliest_state_subjects = snapshot.get_subjects()
 	else:
 		_logger.trace("Ingested state @%d, latest @%d->@%d", [snapshot.tick, _earliest_state, _earliest_state])
 

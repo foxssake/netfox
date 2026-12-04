@@ -194,19 +194,19 @@ func _get_synchronizer_state_snapshot(tick: int) -> _Snapshot:
 	return _sync_state_snapshots.get_at(tick)
 
 func _merge_rollback_input(snapshot: _Snapshot) -> bool:
-	if not _can_merge_tick(snapshot.tick, _rb_input_history):
+	if not _can_merge_tick(snapshot, _rb_input_history):
 		return false
 	_merge_snapshot(snapshot, _rb_input_snapshots, true)
 	return _merge_history(snapshot, _rb_input_history, true)
 
 func _merge_rollback_state(snapshot: _Snapshot) -> bool:
-	if not _can_merge_tick(snapshot.tick, _rb_state_history):
+	if not _can_merge_tick(snapshot, _rb_state_history):
 		return false
 	_merge_snapshot(snapshot, _rb_state_snapshots)
 	return _merge_history(snapshot, _rb_state_history)
 
 func _merge_synchronizer_state(snapshot: _Snapshot) -> bool:
-	if not _can_merge_tick(snapshot.tick, _sync_history):
+	if not _can_merge_tick(snapshot, _sync_history):
 		return false
 	_merge_snapshot(snapshot, _sync_state_snapshots, true)
 	return _merge_history(snapshot, _sync_history)
@@ -272,7 +272,7 @@ func _merge_history(snapshot: _Snapshot, history: _PerObjectHistory, reverse: bo
 	for subject in snapshot.get_subjects():
 		var object_snapshot := history.ensure_snapshot(tick, subject, not reverse)
 		if object_snapshot == null:
-			_logger.warning("Snapshot being merged is out of bounds! (@%d)", [tick])
+			_logger.warning("Snapshot being merged for subject %s is out of bounds! (@%d)", [subject, tick])
 			continue
 
 		# Never overwrite auth data
@@ -295,7 +295,8 @@ func _merge_history(snapshot: _Snapshot, history: _PerObjectHistory, reverse: bo
 
 	return has_updated
 
-func _can_merge_tick(tick: int, history: _PerObjectHistory) -> bool:
+func _can_merge_tick(snapshot: _Snapshot, history: _PerObjectHistory) -> bool:
+	var tick := snapshot.tick
 	if tick >= NetworkRollback.history_start:
 		return true
 
@@ -306,11 +307,12 @@ func _can_merge_tick(tick: int, history: _PerObjectHistory) -> bool:
 		_logger.trace("Dropping snapshot @%d from before the current history floor", [tick])
 		return false
 
+	var subjects := snapshot.get_subjects()
 	match history:
-		_rb_input_history: _logger.warning("Input being merged is too old! (@%d)", [tick])
-		_rb_state_history: _logger.warning("State being merged is too old! (@%d)", [tick])
-		_sync_history: _logger.warning("Sync state being merged is too old! (@%d)", [tick])
-		_: _logger.warning("Snapshot being merged is too old! (@%d)", [tick])
+		_rb_input_history: _logger.warning("Input being merged is too old! (@%d) for %s", [tick, subjects])
+		_rb_state_history: _logger.warning("State being merged is too old! (@%d) for %s", [tick, subjects])
+		_sync_history: _logger.warning("Sync state being merged is too old! (@%d) for %s", [tick, subjects])
+		_: _logger.warning("Snapshot being merged is too old! (@%d) for %s", [tick, subjects])
 	return false
 
 func _get_latest_for(subjects: Array, tick: int, history: _PerObjectHistory) -> int:
