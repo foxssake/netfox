@@ -29,17 +29,25 @@ func write_for(peer: int, snapshot: _Snapshot, properties: _PropertyPool, filter
 		frame_buffer.clear()
 		node_buffer.clear()
 
+		# Write properties as-is
+		# First into a buffer, so we can start with the state size
+		var skip_subject := false
+		var recorded: Dictionary = snapshot._data.get(node, {})
+		for property in properties.get_properties_of_raw(node):
+			if not recorded.has(property):
+				_logger.warning(
+					"Skipping subject %s, missing property %s in snapshot @%d",
+					[node.get_parent().name if node.get_parent() else node.name, property, snapshot.tick]
+				)
+				skip_subject = true
+				break
+			_write_property(node, property, recorded[property], node_buffer)
+		if skip_subject:
+			continue
+
 		# Write identifier
 		if _write_identifier(node, peer, frame_buffer) != OK:
 			continue
-
-		# Write properties as-is
-		# First into a buffer, so we can start with the state size
-		for property in properties.get_properties_of(node):
-			assert(snapshot.has_property(node, property), "Trying to serialize missing property %s on subject %s!" % [property, node])
-
-			var value := snapshot.get_property(node, property)
-			_write_property(node, property, value, node_buffer)
 
 		# Indicate state size for the node
 		varuint.encode(node_buffer.data_array.size(), frame_buffer)

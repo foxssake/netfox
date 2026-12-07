@@ -102,3 +102,31 @@ func suite() -> void:
 
 		expect_equal(deserialized, expected)
 	)
+
+	test("should skip auth subject missing a recorded property", func():
+		var schema := _NetworkSchema.new()
+		var serializer := _DenseSnapshotSerializer.new(schema)
+
+		var stale := await get_subject()
+		var current := await get_subject()
+		NetworkIdentityServer.register_node(stale)
+		NetworkIdentityServer.register_node(current)
+
+		var snapshot := _Snapshot.of(4, [
+			[stale, "position", Vector3.ZERO],
+			[current, "position", Vector3.ONE]
+		], [stale, current])
+		var props := _PropertyPool.of([
+			[stale, "position"],
+			[stale, "velocity"],
+			[current, "position"]
+		])
+		var expected := _Snapshot.of(4, [
+			[current, "position", Vector3.ONE]
+		], [current])
+
+		var packets := serializer.write_for(1, snapshot, props)
+
+		expect_equal(packets.size(), 1)
+		expect_equal(serializer.read_from(1, props, to_buffer(packets[0])), expected)
+	)
