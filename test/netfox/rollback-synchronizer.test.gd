@@ -54,6 +54,22 @@ func suite():
 		primary_root.queue_free()
 	)
 
+	test("should not register if removed in the same frame", func():
+		var root := RollbackAware.new()
+		var rbs := RollbackSynchronizer.new()
+		rbs.root = root
+		root.add_child(rbs)
+
+		Vest.get_tree().root.add_child(root)
+		Vest.get_tree().root.remove_child(root)
+		await Vest.get_tree().process_frame
+
+		expect_empty(rbs._sim_nodes)
+		expect_false(RollbackSimulationServer._callbacks.has(root))
+
+		root.free()
+	)
+
 	define("spawn tick behavior", func():
 		test("should seed initial rollback state at spawn tick", func():
 			var setup := await create_spawn_synchronizer(4, 21)
