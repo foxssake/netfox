@@ -32,6 +32,9 @@ var _properties := _PropertyPool.new()
 ## [br][br]
 ## Call this after any change to configuration.
 func process_settings() -> void:
+	if not is_inside_tree():
+		return
+
 	if not root:
 		root = get_parent()
 

@@ -82,6 +82,9 @@ static var _managed_roots := {} # root node to RollbackSynchronizer
 ## Call this after any change to configuration. Updates based on authority too
 ## ( calls process_authority ).
 func process_settings() -> void:
+	if not is_inside_tree():
+		return
+
 	# Deregister simulated, state and input nodes
 	for node in _sim_nodes + _state_properties.get_subjects() + _input_properties.get_subjects():
 		RollbackSimulationServer.deregister_node(node)
