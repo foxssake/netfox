@@ -95,6 +95,6 @@ To make use of NetworkRigidBody you need to:
 [Godot Rocket League]: https://github.com/albertok/godot-rocket-league
 [community run repository]: https://github.com/albertok/godot/releases
 [physics stepping PR]: https://github.com/godotengine/godot/pull/76462
-[Godot documentation]: https://docs.godotengine.org/en/stable/contributing/development/compiling/index.html
+[Godot documentation]: https://docs.godotengine.org/en/stable/engine_details/development/compiling/index.html
 [godot.rapier.rs]: https://godot.rapier.rs/
 [blazium.app]: https://blazium.app/
