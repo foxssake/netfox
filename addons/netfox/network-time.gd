@@ -382,6 +382,7 @@ var _tick: int = 0
 var _was_paused: bool = false
 var _initial_sync_done = false
 var _process_delta: float = 0
+var _last_loop_usec: int = 0
 
 var _next_tick_time: float = 0
 var _last_process_time: float = 0.
@@ -456,6 +457,7 @@ func start() -> int:
 	_clock.set_time(NetworkTimeSynchronizer.get_time())
 	_last_process_time = _clock.get_time()
 	_next_tick_time = _clock.get_time()
+	_last_loop_usec = Time.get_ticks_usec()
 	after_sync.emit()
 
 	# Handle tickrate handshake
@@ -534,8 +536,8 @@ func _get_tick_tag() -> String:
 	return "@%d" % tick
 
 func _loop() -> void:
-	# Adjust local clock
-	_clock.step(_clock_stretch_factor)
+	# Advance local clock
+	_clock.advance(_get_frame_seconds(), _clock_stretch_factor)
 	var clock_diff := NetworkTimeSynchronizer.get_time() - _clock.get_time()
 
 	# Ignore diffs under 1ms
@@ -598,6 +600,21 @@ func _loop() -> void:
 
 	# Send queued network identities
 	NetworkIdentityServer.flush_queue()
+
+# Real seconds since the last loop. The process delta is smoothed, reading the
+# clock every frame stutters. Physics frames can be dropped, so physics sync
+# reads the clock.
+func _get_frame_seconds() -> float:
+	if sync_to_physics:
+		var loop_usec := Time.get_ticks_usec()
+		var elapsed_usec := loop_usec - _last_loop_usec
+		_last_loop_usec = loop_usec
+		return elapsed_usec / 1000000.0
+
+	if Engine.time_scale <= 0.:
+		return 0.
+
+	return _process_delta / Engine.time_scale
 
 func _get_ticks_in_loop() -> int:
 	var debt := _last_process_time - _next_tick_time
