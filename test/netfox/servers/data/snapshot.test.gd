@@ -175,3 +175,20 @@ func suite() -> void:
 			], []))
 		)
 	)
+
+	define("sanitize()", func():
+		test("should drop rejected subject auth", func():
+			other_node.set_multiplayer_authority(2)
+			var snapshot := _Snapshot.of(0, [
+				[node, "position", Vector3.ZERO],
+				[other_node, "position", Vector3.ONE]
+			], [node, other_node])
+
+			snapshot.sanitize(1)
+
+			expect_false(snapshot.has_subject(other_node))
+			expect_false(snapshot.is_auth(other_node))
+			expect(snapshot.is_auth(node))
+			expect_equal(snapshot.get_property(node, ^"position"), Vector3.ZERO)
+		)
+	)
