@@ -112,6 +112,64 @@ func suite() -> void:
 		)
 	)
 
+	define("_erase_sent_subjects()", func():
+		test("should not resend ticks during resimulation", func():
+			var node := await get_node("subject")
+
+			expect(is_sent(node, 5, Vector3.ONE))
+			expect(is_sent(node, 6, Vector3.UP))
+
+			# Resimulate
+			expect_not(is_sent(node, 5, Vector3.ONE))
+			expect_not(is_sent(node, 6, Vector3.UP))
+			expect(is_sent(node, 7, Vector3.UP))
+
+			node.queue_free()
+		)
+
+		test("should send subjects that become auth during resimulation", func():
+			var on_time_node := await get_node("on time")
+			var late_node := await get_node("late")
+
+			expect(is_sent(on_time_node, 5, Vector3.ONE))
+			expect(is_sent(on_time_node, 6, Vector3.ONE))
+
+			# Input arrives for tick 4, resimulate
+			expect(is_sent(late_node, 5, Vector3.ONE))
+			expect_not(is_sent(on_time_node, 5, Vector3.ONE))
+
+			on_time_node.queue_free()
+			late_node.queue_free()
+		)
+
+		test("should resend last tick if it changed", func():
+			var node := await get_node("subject")
+
+			expect(is_sent(node, 5, Vector3.ONE))
+			expect(is_sent(node, 6, Vector3.ONE))
+
+			# Resimulate with different results
+			expect_not(is_sent(node, 5, Vector3.UP))
+			expect(is_sent(node, 6, Vector3.UP))
+			expect_not(is_sent(node, 6, Vector3.UP))
+
+			node.queue_free()
+		)
+
+		test("should track peers separately", func():
+			var node := await get_node("subject")
+
+			expect(is_sent(node, 5, Vector3.ONE, 2))
+			expect(is_sent(node, 5, Vector3.ONE, 3))
+
+			servers.synchronization_server().erase_peer(2)
+			expect(is_sent(node, 5, Vector3.ONE, 2))
+			expect_not(is_sent(node, 5, Vector3.ONE, 3))
+
+			node.queue_free()
+		)
+	)
+
 	define("rollback sent state history", func():
 		test("should remember rollback state separately per peer", func():
 			var node := await get_node("subject")
@@ -180,6 +238,16 @@ func suite() -> void:
 			skip()
 		)
 	)
+
+# Returns true if `peer` would be sent `node`'s state, and remembers it as sent
+func is_sent(node: Node3D, tick: int, position: Vector3, peer: int = 2) -> bool:
+	var snapshot := _Snapshot.of(tick, [[node, ^"position", position]], [node])
+	servers.synchronization_server()._erase_sent_subjects(snapshot, peer)
+	if snapshot.is_empty():
+		return false
+
+	servers.synchronization_server()._remember_sent_rollback_state(peer, snapshot)
+	return true
 
 func get_node(name: String = "") -> Node3D:
 	var node := Node3D.new()
