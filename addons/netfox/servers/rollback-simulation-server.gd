@@ -63,6 +63,13 @@ func deregister(callback: Callable) -> void:
 	_simulated_ticks.erase(subject)
 	(subject as Node).remove_from_group(_group)
 
+## Forget which ticks were simulated, while keeping the registered callbacks
+## [br][br]
+## Called by [method _NetworkTime.stop], so ticks of the next session are not
+## mistaken for already simulated ones.
+func reset() -> void:
+	_simulated_ticks.clear()
+
 ## Deregister a [param node] from the rollback loop
 func deregister_node(node: Node) -> void:
 	if _callbacks.has(node):
@@ -221,11 +228,11 @@ func _get_inputs_of(node: Node) -> Array[Node]:
 	result.assign(_input_graph.get_linked_to(node))
 	return result
 
-func _init(p_history_server: _NetworkHistoryServer = null, p_liveness_server: _RollbackLivenessServer = null):
+func _init(p_history_server: _NetworkHistoryServer = null, p_liveness_server: _RollbackLivenessServer = null) -> void:
 	_history_server = p_history_server
 	_liveness_server = p_liveness_server
 
-func _ready():
+func _ready() -> void:
 	# Ensure dependencies
 	if not _history_server: _history_server = NetworkHistoryServer
 	if not _liveness_server: _liveness_server = RollbackLivenessServer

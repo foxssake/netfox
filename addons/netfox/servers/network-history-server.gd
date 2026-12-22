@@ -76,6 +76,21 @@ func deregister(node: Node) -> void:
 			var snapshot := value as _Snapshot
 			snapshot.erase_subject(node)
 
+## Forget all recorded history, while keeping the registered properties
+## [br][br]
+## History is indexed by tick, so data from a previous session must not carry
+## over to the next one. Called by [method _NetworkTime.stop].
+func reset() -> void:
+	_rb_input_history = _PerObjectHistory.new(_rb_history_size)
+	_rb_state_history = _PerObjectHistory.new(_rb_history_size)
+	_sync_history = _PerObjectHistory.new(_sync_history_size)
+
+	_rb_input_snapshots = _HistoryBuffer.new(_rb_history_size)
+	_rb_state_snapshots = _HistoryBuffer.new(_rb_history_size)
+	_sync_state_snapshots = _HistoryBuffer.new(_sync_history_size)
+
+	_ignored_subjects.clear()
+
 ## Do not record [param subject]
 ## [br][br]
 ## Can be used in [code]_rollback_tick()[/code] in case node prediction is
@@ -133,12 +148,11 @@ func push_rollback_state(subject: Node, tick: int) -> void:
 		_rb_state_snapshots.set_at(tick, snapshot)
 
 	var is_auth := subject.is_multiplayer_authority()
-	for property in _rb_state_properties.get_properties_of(subject):
-		subject_snapshot.record_property(property)
-		snapshot.record_property(subject, property)
-
-	snapshot.set_auth(subject, is_auth)
-	subject_snapshot.set_auth(is_auth)
+	subject_snapshot.record_properties(
+		_rb_state_properties.get_properties_of_raw(subject),
+		snapshot,
+		is_auth
+	)
 
 func _record_rollback_input(tick: int) -> void:
 	_record(tick, _rb_input_history, _rb_input_snapshots, _rb_input_properties, true, func(subject: Node):
@@ -180,14 +194,20 @@ func _get_synchronizer_state_snapshot(tick: int) -> _Snapshot:
 	return _sync_state_snapshots.get_at(tick)
 
 func _merge_rollback_input(snapshot: _Snapshot) -> bool:
+	if not _can_merge_tick(snapshot.tick, _rb_input_history):
+		return false
 	_merge_snapshot(snapshot, _rb_input_snapshots, true)
 	return _merge_history(snapshot, _rb_input_history, true)
 
 func _merge_rollback_state(snapshot: _Snapshot) -> bool:
+	if not _can_merge_tick(snapshot.tick, _rb_state_history):
+		return false
 	_merge_snapshot(snapshot, _rb_state_snapshots)
 	return _merge_history(snapshot, _rb_state_history)
 
 func _merge_synchronizer_state(snapshot: _Snapshot) -> bool:
+	if not _can_merge_tick(snapshot.tick, _sync_history):
+		return false
 	_merge_snapshot(snapshot, _sync_state_snapshots, true)
 	return _merge_history(snapshot, _sync_history)
 
@@ -196,60 +216,29 @@ func _record(tick: int, history: _PerObjectHistory, snapshots: _HistoryBuffer, p
 	if not snapshots.has_at(tick):
 		snapshots.set_at(tick, snapshot)
 
-	for subject in property_pool.get_subjects():
-		assert(subject is Node, "Only nodes supported for now!")
-
-		# Don't record history when subject is not alive to prevent state corruption.
-		if history == _rb_state_history and not RollbackLivenessServer.is_alive(subject, tick - 1):
-			continue
-
-		if _ignored_subjects.has(subject):
-			continue
-
-		var is_auth := auth_filter.call(subject)
-
-		if only_auth and not is_auth:
-			continue
-		if not is_auth and history.is_auth(tick, subject):
-			continue
-
-		var subject_snapshot := history.ensure_snapshot(tick, subject, false)
-		if subject_snapshot == null:
-			# Usually this happens when the tick is close to NetworkRollback.history_start, and the
-			# time sync is off by just enough to push it over the edge
-			# e.g. tick arrives slightly in the future, resim goes from the start of history, ring
-			# buffer suddenly has no room because its head is in the future
-			_logger.warning("Dropping recorded tick @%d for subject %s as out-of-bounds", [tick, subject])
-			continue
-
-		assert(not property_pool.get_properties_of(subject).is_empty(), "Subject present in property pool without properties! Please report a bug!")
-		for property in property_pool.get_properties_of(subject):
-			subject_snapshot.record_property(property)
-			snapshot.record_property(subject, property)
-		snapshot.set_auth(subject, is_auth)
-		subject_snapshot.set_auth(is_auth)
-
-		match history:
-			_rb_input_history:
-				_logger.trace("Recorded input @%d: %s", [tick, snapshot])
-			_rb_state_history:
-				_logger.trace("Recorded state @%d: %s", [tick, snapshot])
+	history.record_subjects(
+		tick,
+		property_pool.get_subjects_raw(),
+		property_pool,
+		snapshot,
+		only_auth,
+		auth_filter,
+		history == _rb_state_history,
+		_ignored_subjects
+	)
+	if history == _rb_input_history:
+		_logger.trace("Recorded input @%d: %s", [tick, snapshot])
+	elif history == _rb_state_history:
+		_logger.trace("Recorded state @%d: %s", [tick, snapshot])
 
 func _restore_latest(tick: int, history: _PerObjectHistory) -> bool:
-	var any_applied := false
+	var any_applied := history.restore_latest(tick)
 
-	for subject in history.subjects():
-		# Grab latest snapshot up to tick
-		var snapshot := history.get_latest_snapshot(tick, subject)
-
-		# Apply if any
-		if snapshot:
-			snapshot.apply()
-			any_applied = true
-
-			match history:
-				_rb_input_history: _logger.trace("Restored input @%d: %s", [tick, snapshot])
-				_rb_state_history: _logger.trace("Restored state @%d: %s", [tick, snapshot])
+	if any_applied and _logger._check_log_level(NetfoxLogger.LOG_TRACE):
+		if history == _rb_input_history:
+			_logger.trace("Restored input @%d", [tick])
+		elif history == _rb_state_history:
+			_logger.trace("Restored state @%d", [tick])
 
 	return any_applied
 
@@ -280,14 +269,6 @@ func _merge_history(snapshot: _Snapshot, history: _PerObjectHistory, reverse: bo
 	var tick := snapshot.tick
 	var has_updated := false
 
-	if tick < NetworkRollback.history_start:
-		match history:
-			_rb_input_history: _logger.warning("Input being merged is too old! (@%d)", [tick])
-			_rb_state_history: _logger.warning("State being merged is too old! (@%d)", [tick])
-			_sync_history: _logger.warning("Sync state being merged is too old! (@%d)", [tick])
-			_: _logger.warning("Snapshot being merged is too old! (@%d)", [tick])
-		return false
-
 	for subject in snapshot.get_subjects():
 		var object_snapshot := history.ensure_snapshot(tick, subject, not reverse)
 		if object_snapshot == null:
@@ -313,6 +294,24 @@ func _merge_history(snapshot: _Snapshot, history: _PerObjectHistory, reverse: bo
 		object_snapshot.set_auth(snapshot.is_auth(subject))
 
 	return has_updated
+
+func _can_merge_tick(tick: int, history: _PerObjectHistory) -> bool:
+	if tick >= NetworkRollback.history_start:
+		return true
+
+	# Packets queued while the main thread was stalled are expected to arrive
+	# after NetworkTime has skipped past them. They cannot be merged into the
+	# new contiguous history and are not an exceptional condition.
+	if tick < NetworkRollback._history_floor:
+		_logger.trace("Dropping snapshot @%d from before the current history floor", [tick])
+		return false
+
+	match history:
+		_rb_input_history: _logger.warning("Input being merged is too old! (@%d)", [tick])
+		_rb_state_history: _logger.warning("State being merged is too old! (@%d)", [tick])
+		_sync_history: _logger.warning("Sync state being merged is too old! (@%d)", [tick])
+		_: _logger.warning("Snapshot being merged is too old! (@%d)", [tick])
+	return false
 
 func _get_latest_for(subjects: Array, tick: int, history: _PerObjectHistory) -> int:
 	var latest := -1

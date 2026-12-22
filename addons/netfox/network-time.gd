@@ -440,6 +440,7 @@ func start() -> int:
 		await NetworkTimeSynchronizer.on_initial_sync
 
 		_tick = seconds_to_ticks(NetworkTimeSynchronizer.get_time())
+		NetworkRollback._handle_tick_jump(_tick)
 		_initial_sync_done = true
 		_state = _STATE_ACTIVE
 
@@ -475,6 +476,12 @@ func stop() -> void:
 	_synced_peers.clear()
 	_tick = 0
 	_initial_sync_done = false
+
+	# Drop tick-indexed data, the next session's ticks are unrelated to this one's
+	NetworkRollback.reset()
+	NetworkHistoryServer.reset()
+	NetworkSynchronizationServer.reset()
+	RollbackSimulationServer.reset()
 
 	if multiplayer.peer_disconnected.is_connected(_handle_peer_disconnect):
 		multiplayer.peer_disconnected.disconnect(_handle_peer_disconnect)
@@ -532,15 +539,13 @@ func _loop() -> void:
 	var clock_diff := NetworkTimeSynchronizer.get_time() - _clock.get_time()
 
 	# Ignore diffs under 1ms
-	clock_diff = sign(clock_diff) * max(abs(clock_diff) - 0.001, 0.)
+	if abs(clock_diff) < 0.001:
+		clock_diff = 0.
 
-	var clock_stretch_min := 1. / clock_stretch_max
-	# var clock_stretch_f = (1. + clock_diff / (1. * ticktime)) / 2.
-	var clock_stretch_f := inverse_lerp(-ticktime, +ticktime, clock_diff)
-	clock_stretch_f = clampf(clock_stretch_f, 0., 1.)
+	var clock_stretch_t := clampf(clock_diff / ticktime, -1., 1.)
 
 	var previous_stretch_factor := _clock_stretch_factor
-	_clock_stretch_factor = lerpf(clock_stretch_min, clock_stretch_max, clock_stretch_f)
+	_clock_stretch_factor = pow(clock_stretch_max, clock_stretch_t)
 
 	# Detect editor pause
 	var clock_step := _clock.get_time() - _last_process_time
@@ -554,8 +559,17 @@ func _loop() -> void:
 	# Handle pause
 	if _was_paused:
 		_was_paused = false
-		_next_tick_time += clock_step
-		_tick = seconds_to_ticks(NetworkTimeSynchronizer.get_time())
+		var previous_tick := _tick
+
+		# Reset both clock and tick to the reference, to keep clock sync going
+		# as if nothing happened
+		_clock.set_time(NetworkTimeSynchronizer.get_time())
+		_clock_stretch_factor = 1.
+		_next_tick_time = _clock.get_time()
+		_tick = seconds_to_ticks(_clock.get_time())
+
+		if _tick > previous_tick:
+			NetworkRollback._handle_tick_jump(_tick)
 
 	# Run tick loop if needed
 	_last_process_time = _clock.get_time()

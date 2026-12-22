@@ -41,7 +41,7 @@ static func of(tick: int, entries: Array[Array], auth_subjects: Array[Object]) -
 
 	return snapshot
 
-func _init(p_tick: int):
+func _init(p_tick: int) -> void:
 	tick = p_tick
 
 func duplicate() -> _Snapshot:
@@ -61,6 +61,13 @@ func set_property(subject: Object, property: NodePath, value: Variant) -> void:
 		_data[subject] = { property: value }
 	else:
 		_data[subject][property] = value
+
+func _data_for(subject: Object) -> Dictionary:
+	if _data.has(subject):
+		return _data[subject]
+	var props := {}
+	_data[subject] = props
+	return props
 
 func record_property(subject: Object, property: NodePath) -> void:
 	var value := subject.get_indexed(property)
@@ -101,10 +108,12 @@ func merge(snapshot: _Snapshot) -> bool:
 	return has_changed
 
 func apply() -> void:
-	for subject in _data:
-		for property in _data[subject]:
-			var value = _data[subject][property]
-			(subject as Object).set_indexed(property, value)
+	var data := _data
+	for subject in data:
+		var props: Dictionary = data[subject]
+		var object := subject as Object
+		for property in props:
+			object.set_indexed(property, props[property])
 
 func sanitize(sender: int) -> void:
 	var invalid_subjects := []
@@ -114,7 +123,7 @@ func sanitize(sender: int) -> void:
 				invalid_subjects.append(subject)
 
 	for subject in invalid_subjects:
-		_data.erase(invalid_subjects)
+		_data.erase(subject)
 
 func has_subject(subject: Object, require_auth: bool = false) -> bool:
 	if not _data.has(subject):
@@ -176,7 +185,7 @@ func _to_string() -> String:
 	result += ")"
 	return result
 
-func _to_vest():
+func _to_vest() -> Variant:
 	return {
 		"tick": tick,
 		"data": _data,

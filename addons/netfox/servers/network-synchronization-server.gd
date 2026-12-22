@@ -36,11 +36,11 @@ var _rb_enable_input_broadcast := ProjectSettings.get_setting("netfox/rollback/e
 var _rb_enable_diffs := NetworkRollback.enable_diff_states
 var _rb_full_interval := ProjectSettings.get_setting("netfox/rollback/full_state_interval", 24) as int
 var _rb_full_scheduler := _IntervalScheduler.new(_rb_full_interval)
-var _rb_last_synced_tick := -1
 
 var _input_redundancy := NetworkRollback.input_redundancy
 
 var _rb_sent_state_history := {} # peer to _HistoryBuffer of _Snapshot
+var _rb_last_sent_ticks := {} # peer to (subject to newest state tick sent)
 
 var _last_sync_state_sent := _Snapshot.new(0)
 var _sync_enable_diffs := ProjectSettings.get_setting("netfox/state_synchronizer/enable_diff_states", true) as bool
@@ -141,6 +141,8 @@ func deregister(node: Node) -> void:
 	_sync_owned_state_properties.erase_subject(node)
 	_visibility_filters.erase(node)
 	_schemas.erase_subject(node)
+	for sent_ticks in _rb_last_sent_ticks.values():
+		sent_ticks.erase(node)
 
 	# NOTE: _rb_sent_state_history may contain snapshots with invalid subjects
 	# NOTE: Iterating all sent snapshots for `node` may be slow and useless
@@ -150,6 +152,17 @@ func deregister(node: Node) -> void:
 ## Called by default when a peer leaves
 func erase_peer(peer: int) -> void:
 	_rb_sent_state_history.erase(peer)
+	_rb_last_sent_ticks.erase(peer)
+
+## Forget what was sent to other peers, while keeping the registered properties
+## [br][br]
+## Sent states are the reference for diff states, and are indexed by tick, so
+## they must not carry over to the next session. Called by
+## [method _NetworkTime.stop].
+func reset() -> void:
+	_rb_sent_state_history.clear()
+	_rb_last_sent_ticks.clear()
+	_last_sync_state_sent = _Snapshot.new(0)
 
 func _get_peer_rb_sent_history(peer: int) -> _HistoryBuffer:
 	if not _rb_sent_state_history.has(peer):
@@ -195,6 +208,27 @@ func _make_peer_snapshot(snapshot: _Snapshot, peer: int, properties: _PropertyPo
 		if has_property:
 			result.set_auth(subject, true)
 	return result
+
+# Erase subjects from `snapshot` that don't need to be sent to `peer` again
+#
+# Resimulation goes through ticks that were already sent. Subjects are only sent
+# with ticks newer than their last one. The exception is when the last tick sent
+# has changed since - the subject may not have a newer auth state to correct it,
+# e.g. if its player's input stopped arriving.
+func _erase_sent_subjects(snapshot: _Snapshot, peer: int) -> void:
+	if not _rb_last_sent_ticks.has(peer):
+		_rb_last_sent_ticks[peer] = {}
+	var sent_ticks := _rb_last_sent_ticks[peer] as Dictionary
+
+	var reference := _get_last_sent_rollback_state(peer, snapshot.tick)
+	var changes := _Snapshot.make_patch(reference, snapshot) if reference else snapshot
+
+	for subject in snapshot.get_subjects():
+		var sent_tick := sent_ticks.get(subject, -1) as int
+		if snapshot.tick > sent_tick or (snapshot.tick == sent_tick and changes.has_subject(subject)):
+			sent_ticks[subject] = snapshot.tick
+		else:
+			snapshot.erase_subject(subject)
 
 func _is_node_visible_to(peer: int, node: Node) -> bool:
 	var filter := _visibility_filters.get(node) as PeerVisibilityFilter
@@ -261,12 +295,6 @@ func _synchronize_state(tick: int) -> void:
 		# Nothing to send
 		return
 
-	# Ticks at or below _rb_last_synced_tick were already sent
-	# Don't resend them, so peers won't resimulate them
-	if tick <= _rb_last_synced_tick:
-		return
-	_rb_last_synced_tick = tick
-
 	# Figure out whether to send full- or diff state
 	var is_full := _rb_full_scheduler.is_now()
 	if not _rb_enable_diffs:
@@ -274,6 +302,9 @@ func _synchronize_state(tick: int) -> void:
 
 	for peer in multiplayer.get_peers():
 		var peer_snapshot := _make_peer_snapshot(snapshot, peer, _rb_owned_state_properties)
+		if not _rb_enable_diffs:
+			# Diff states already skip unchanged properties
+			_erase_sent_subjects(peer_snapshot, peer)
 		if peer_snapshot.is_empty():
 			continue
 
@@ -353,18 +384,13 @@ func _init(
 		p_history_server: _NetworkHistoryServer = null,
 		p_identity_server: _NetworkIdentityServer = null,
 		p_simulation_server: _RollbackSimulationServer = null
-	):
+	) -> void:
 	_command_server = p_command_server
 	_history_server = p_history_server
 	_identity_server = p_identity_server
 	_simulation_server = p_simulation_server
 
-func _ready():
-	# NetworkTime.tick restarts every session, so reset _rb_last_synced_tick
-	NetworkTime.after_sync.connect(func():
-		_rb_last_synced_tick = NetworkTime.tick - 1
-	)
-
+func _ready() -> void:
 	# Ensure dependencies
 	if not _command_server: _command_server = NetworkCommandServer
 	if not _history_server: _history_server = NetworkHistoryServer
@@ -394,7 +420,7 @@ func _ready():
 	elif is_instance_valid(multiplayer):
 		multiplayer.peer_disconnected.connect(erase_peer)
 
-func _handle_input(sender: int, data: PackedByteArray):
+func _handle_input(sender: int, data: PackedByteArray) -> void:
 	var buffer := StreamPeerBuffer.new()
 	buffer.data_array = data
 
@@ -407,7 +433,7 @@ func _handle_input(sender: int, data: PackedByteArray):
 		if NetworkHistoryServer._merge_rollback_input(snapshot):
 			_on_input.emit(snapshot)
 
-func _handle_full_state(sender: int, data: PackedByteArray):
+func _handle_full_state(sender: int, data: PackedByteArray) -> void:
 	var buffer := StreamPeerBuffer.new()
 	buffer.data_array = data
 
@@ -415,7 +441,7 @@ func _handle_full_state(sender: int, data: PackedByteArray):
 
 	_ingest_state(sender, snapshot)
 
-func _handle_diff_state(sender: int, data: PackedByteArray):
+func _handle_diff_state(sender: int, data: PackedByteArray) -> void:
 	var buffer := StreamPeerBuffer.new()
 	buffer.data_array = data
 
@@ -424,7 +450,7 @@ func _handle_diff_state(sender: int, data: PackedByteArray):
 
 	_ingest_state(sender, diff)
 
-func _handle_full_sync(sender: int, data: PackedByteArray):
+func _handle_full_sync(sender: int, data: PackedByteArray) -> void:
 	var buffer := StreamPeerBuffer.new()
 	buffer.data_array = data
 
@@ -434,7 +460,7 @@ func _handle_full_sync(sender: int, data: PackedByteArray):
 	NetworkHistoryServer._merge_synchronizer_state(snapshot)
 	_logger.trace("Ingested sync state: %s", [snapshot])
 
-func _handle_diff_sync(sender: int, data: PackedByteArray):
+func _handle_diff_sync(sender: int, data: PackedByteArray) -> void:
 	var buffer := StreamPeerBuffer.new()
 	buffer.data_array = data
 
@@ -447,7 +473,6 @@ func _handle_diff_sync(sender: int, data: PackedByteArray):
 func _ingest_state(sender: int, snapshot: _Snapshot) -> void:
 	snapshot.sanitize(sender)
 
-	NetworkHistoryServer._merge_rollback_state(snapshot)
+	if NetworkHistoryServer._merge_rollback_state(snapshot):
+		_on_state.emit(snapshot)
 	_logger.trace("Ingested state: %s", [snapshot])
-
-	_on_state.emit(snapshot)
