@@ -376,6 +376,8 @@ var _clock_stretch_max: float = ProjectSettings.get_setting(&"netfox/time/max_ti
 var _suppress_offline_peer_warning: bool = ProjectSettings.get_setting(&"netfox/time/suppress_offline_peer_warning", false)
 
 var _state: int = _STATE_INACTIVE
+# Incremented on every stop(), so a start() still awaiting sync can tell it's stale
+var _start_generation: int = 0
 
 # Timing
 var _tick: int = 0
@@ -435,9 +437,13 @@ func start() -> int:
 	# Start sync
 	NetworkTimeSynchronizer.start()
 	_state = _STATE_SYNCING
+	var start_generation := _start_generation
 
 	if not multiplayer.is_server():
 		await NetworkTimeSynchronizer.on_initial_sync
+		if start_generation != _start_generation:
+			# Stopped while waiting for sync, this call no longer owns the time loop
+			return ERR_ALREADY_IN_USE
 
 		_tick = seconds_to_ticks(NetworkTimeSynchronizer.get_time())
 		NetworkRollback._handle_tick_jump(_tick)
@@ -473,6 +479,7 @@ func stop() -> void:
 
 	# Reset state
 	_state = _STATE_INACTIVE
+	_start_generation += 1
 	_synced_peers.clear()
 	_tick = 0
 	_initial_sync_done = false
