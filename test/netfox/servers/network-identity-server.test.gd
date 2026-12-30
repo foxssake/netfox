@@ -126,3 +126,75 @@ func suite() -> void:
 			expect_null(identity_server._resolve_reference(1, reference))
 		)
 	)
+
+
+	define("re-created node", func():
+		test("should keep the id sent to a peer", func():
+			var id := send_id(2)
+			var recreated := recreate_node()
+			identity_server.register_node(recreated)
+			var identifier := identity_server._get_identifier_of(recreated)
+			expect_equal(identifier.get_local_id(), id)
+			expect_equal(identity_server._resolve_reference(2, _NetworkIdentityReference.of_id(id)), identifier)
+		)
+		test("should get a new id once the peer left", func():
+			var id := send_id(2)
+			identity_server.erase_peer(2)
+			var recreated := recreate_node()
+			identity_server.register_node(recreated)
+			expect_not_equal(identity_server._get_identifier_of(recreated).get_local_id(), id)
+		)
+		test("should stay known when the old node deregisters later", func():
+			var id := send_id(2)
+			var old := node
+			var recreated := recreate_node(false)
+			identity_server.register_node(recreated)
+			identity_server.deregister_node(old)
+			old.free()
+			var identifier := identity_server._get_identifier_of(recreated)
+			expect_equal(identity_server._get_identifier_by_name(recreated.get_path()), identifier)
+			expect_equal(identity_server._get_identifier_by_local_id(id), identifier)
+		)
+	)
+	define("reset()", func():
+		test("should forget peer ids and keep nodes", func():
+			identity_server.register_node(node)
+			var identifier := identity_server._get_identifier_of(node)
+			identifier.set_id_for(1, 4)
+			identity_server.queue_identifier_for(node, 1)
+			identity_server.reset()
+			identity_server.flush_queue()
+			expect_equal(identity_server._get_identifier_of(node), identifier)
+			expect_not(identifier.has_id_for(1))
+			expect_empty(command_server.commands_sent)
+		)
+		test("should run on NetworkTime.stop()", func():
+			NetworkIdentityServer.register_node(node)
+			var identifier := NetworkIdentityServer._get_identifier_of(node)
+			identifier.set_id_for(1, 4)
+			NetworkTime.stop()
+			expect_not(identifier.has_id_for(1))
+			NetworkIdentityServer.deregister_node(node)
+		)
+	)
+
+# Register `node` and send its ID to `peer`
+func send_id(peer: int) -> int:
+	# Use a unique name, so the path stays the same when the node is re-created
+	node.name = "Node %d" % node.get_instance_id()
+	identity_server.register_node(node)
+	identity_server.queue_identifier_for(node, peer)
+	identity_server.flush_queue()
+	return identity_server._get_identifier_of(node).get_local_id()
+# Put a new node in the place of `node`, under the same path
+func recreate_node(free_old: bool = true) -> Node:
+	var recreated := Node.new()
+	recreated.name = node.name
+	var parent := node.get_parent()
+	parent.remove_child(node)
+	if free_old:
+		identity_server.deregister_node(node)
+		node.free()
+	parent.add_child(recreated)
+	node = recreated
+	return recreated
