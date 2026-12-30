@@ -9,7 +9,7 @@ func before_case(__):
 	network_time = _NetworkTime.new()
 
 func after_case(__):
-	network_time.queue_free()	
+	network_time.queue_free()
 	NetworkTimeSynchronizer.stop()
 	Vest.get_tree().root.multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 
