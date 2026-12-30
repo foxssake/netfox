@@ -11,7 +11,7 @@ func after_case(__) -> void:
 		NetworkHistoryServer.deregister(spawn_root)
 		RollbackLivenessServer.deregister(spawn_root)
 		spawn_root.queue_free()
-	
+
 	NetworkMocks.set_rollback_tick(0)
 	NetworkRollback._resim_from = NetworkTime.tick
 
