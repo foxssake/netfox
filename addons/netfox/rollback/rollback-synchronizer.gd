@@ -359,8 +359,8 @@ func _enter_tree() -> void:
 
 	# Resimulate from spawn tick *only on the next loop*, unless we left by then
 	NetworkRollback.before_loop.connect(func():
-	if spawn_tick >= 0:
-		NetworkRollback.notify_resimulation_start(spawn_tick), CONNECT_ONE_SHOT)
+		if spawn_tick >= 0:
+			NetworkRollback.notify_resimulation_start(spawn_tick), CONNECT_ONE_SHOT)
 
 	if not visibility_filter:
 		visibility_filter = PeerVisibilityFilter.new()
