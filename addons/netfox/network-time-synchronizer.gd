@@ -105,6 +105,8 @@ var _adjust_steps: int =ProjectSettings.get_setting(&"netfox/time/sync_adjust_st
 var _panic_threshold: float = ProjectSettings.get_setting(&"netfox/time/recalibrate_threshold", 2.)
 
 var _active: bool = false
+# Bumped on stop() and by each new sample loop, so an older loop exits on wake-up
+var _loop_generation: int = 0
 static var _logger: NetfoxLogger = NetfoxLogger._for_netfox("NetworkTimeSynchronizer")
 
 # Samples are stored in a ring buffer
@@ -157,6 +159,7 @@ func start() -> void:
 ## Stop the time synchronization loop.
 func stop() -> void:
 	_active = false
+	_loop_generation += 1
 
 	# Don't carry measurements over to the next session
 	_awaiting_samples.clear()
@@ -171,10 +174,12 @@ func get_time() -> float:
 	return _clock.get_time()
 
 func _loop() -> void:
+	_loop_generation += 1
+	var loop_generation := _loop_generation
 	_logger.info("Time sync loop started! Initial timestamp: %ss", [_clock.get_time()])
 	on_initial_sync.emit()
 
-	while _active:
+	while _active and loop_generation == _loop_generation:
 		if multiplayer.is_server():
 			return stop()
 
