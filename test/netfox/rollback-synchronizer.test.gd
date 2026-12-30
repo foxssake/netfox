@@ -12,6 +12,7 @@ func after_case(__) -> void:
 		RollbackLivenessServer.deregister(spawn_root)
 		spawn_root.queue_free()
 
+	NetworkMocks.set_rollback_tick(0)
 	NetworkRollback._resim_from = NetworkTime.tick
 
 func suite():
@@ -106,6 +107,55 @@ func suite():
 			expect_equal(NetworkRollback._resim_from, 3)
 		)
 	)
+
+	define("leaving and returning to the tree", func():
+		test("should not register if it left before processing settings", func():
+			var setup := await create_spawn_synchronizer(NetworkTime.tick, 0)
+			var root := setup[0] as SpawnAwareRollbackNode
+			var rbs := setup[1] as RollbackSynchronizer
+			root.get_parent().remove_child(root)
+			rbs.process_settings()
+			expect_not(RollbackSimulationServer._callbacks.has(root))
+			expect_not(RollbackLivenessServer.is_registered(root))
+		)
+		test("should register on return", func():
+			var setup := await create_spawn_synchronizer(NetworkTime.tick, 0)
+			var root := setup[0] as SpawnAwareRollbackNode
+			var rbs := setup[1] as RollbackSynchronizer
+			var parent := root.get_parent()
+			for i in 2:
+				parent.remove_child(root)
+				await Vest.sleep()
+				expect_not(RollbackSimulationServer._callbacks.has(root))
+				parent.add_child(root)
+				await Vest.sleep()
+				expect(RollbackSimulationServer._callbacks.has(root))
+				expect(RollbackLivenessServer.is_registered(root))
+				expect_not_null(NetworkIdentityServer._get_identifier_of(root))
+				expect_equal(rbs._liveness_nodes, [root])
+		)
+		test("should not resimulate from the first spawn on return", func():
+			var setup := await create_spawn_synchronizer(3, 0)
+			var root := setup[0] as SpawnAwareRollbackNode
+			var parent := root.get_parent()
+			NetworkRollback.before_loop.emit()
+			NetworkMocks.set_rollback_tick(12)
+			NetworkRollback._resim_from = 12
+			parent.remove_child(root)
+			parent.add_child(root)
+			NetworkRollback.before_loop.emit()
+			expect_equal(NetworkRollback._resim_from, 12)
+		)
+		test("should not resimulate after leaving", func():
+			var setup := await create_spawn_synchronizer(3, 0)
+			var root := setup[0] as SpawnAwareRollbackNode
+			root.get_parent().remove_child(root)
+			NetworkRollback._resim_from = 12
+			NetworkRollback.before_loop.emit()
+			expect_equal(NetworkRollback._resim_from, 12)
+		)
+	)
+
 
 	# Messy to set up, keeping cases for later
 	define("Input age and predicting", func():

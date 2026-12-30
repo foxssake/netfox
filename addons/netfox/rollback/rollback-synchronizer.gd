@@ -82,6 +82,10 @@ static var _managed_roots := {} # root node to RollbackSynchronizer
 ## Call this after any change to configuration. Updates based on authority too
 ## ( calls process_authority ).
 func process_settings() -> void:
+	if not is_inside_tree():
+		# _exit_tree() already ran, nothing would deregister our nodes
+		return
+
 	# Deregister simulated, state and input nodes
 	for node in _sim_nodes + _state_properties.get_subjects() + _input_properties.get_subjects():
 		RollbackSimulationServer.deregister_node(node)
@@ -331,10 +335,6 @@ func _ready() -> void:
 	if Engine.is_editor_hint():
 		return
 
-	if spawn_tick < 0:
-		spawn_tick = NetworkRollback.tick + 1
-	process_settings.call_deferred()
-
 	# Reprocess authority on connect
 	if NetworkEvents.enabled:
 		# User might change `multiplayer` - `NetworkEvents` handles that
@@ -352,9 +352,15 @@ func _enter_tree() -> void:
 
 	_managed_roots[root] = self
 
-	# Resimulate from spawn tick *only on the next loop*
+	# Runs on every entry, _exit_tree() deregisters everything
+	if spawn_tick < 0:
+		spawn_tick = NetworkRollback.tick + 1
+	process_settings.call_deferred()
+
+	# Resimulate from spawn tick *only on the next loop*, unless we left by then
 	NetworkRollback.before_loop.connect(func():
-		NetworkRollback.notify_resimulation_start(spawn_tick), CONNECT_ONE_SHOT)
+		if spawn_tick >= 0:
+			NetworkRollback.notify_resimulation_start(spawn_tick), CONNECT_ONE_SHOT)
 
 	if not visibility_filter:
 		visibility_filter = PeerVisibilityFilter.new()
@@ -368,6 +374,9 @@ func _exit_tree() -> void:
 
 	_managed_roots.erase(root)
 
+	# If we return, that's a new spawn
+	spawn_tick = -1
+
 	# Consider RollbackSynchronizer and its nodes as freed, time to deregister everything
 	for node in _sim_nodes + _state_properties.get_subjects() + _input_properties.get_subjects():
 		RollbackSimulationServer.deregister_node(node)
@@ -377,6 +386,7 @@ func _exit_tree() -> void:
 
 	for node in _liveness_nodes:
 		RollbackLivenessServer.deregister(node)
+	_liveness_nodes.clear()
 
 func _get_configuration_warnings() -> PackedStringArray:
 	if not root:
