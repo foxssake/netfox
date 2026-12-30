@@ -483,6 +483,9 @@ func stop() -> void:
 	NetworkSynchronizationServer.reset()
 	RollbackSimulationServer.reset()
 
+	# Drop per-peer IDs, the next session's peers may reuse this one's peer IDs
+	NetworkIdentityServer.reset()
+
 	if multiplayer.peer_disconnected.is_connected(_handle_peer_disconnect):
 		multiplayer.peer_disconnected.disconnect(_handle_peer_disconnect)
 

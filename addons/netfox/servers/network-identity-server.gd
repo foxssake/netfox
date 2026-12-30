@@ -25,6 +25,7 @@ var _command_server: _NetworkCommandServer
 var _next_id := 0
 var _identifiers := {} # object to NetworkIdentifier
 var _push_queue := {} # peer to (full name to id)
+var _sent_ids := {} # peer to (full name to id)
 
 var _identifier_by_name := {} # full name to NetworkIdentifier
 var _identifier_by_id := {} # peer to (id to NetworkIdentifier)
@@ -84,9 +85,23 @@ func erase_peer(peer: int) -> void:
 	_logger.debug("Erasing data for peer #%d", [peer])
 
 	_push_queue.erase(peer)
+	_sent_ids.erase(peer)
 	_identifier_by_id.erase(peer)
 	for identifier in _identifiers.values():
 		(identifier as _NetworkIdentifier).erase_id_for(peer)
+
+## Forget the numeric IDs of all peers, while keeping the registered nodes
+## [br][br]
+## Peer IDs are exchanged per session, so they must not carry over to the 
+## next session without [method erase_peer] being called.
+## Called by [method _NetworkTime.stop].
+func reset() -> void:
+	_push_queue.clear()
+	_sent_ids.clear()
+	_identifier_by_id.clear()
+	for identifier in _identifiers.values():
+		for peer in (identifier as _NetworkIdentifier).get_known_peers():
+			(identifier as _NetworkIdentifier).erase_id_for(peer)
 
 ## Clear all identities
 func clear() -> void:
@@ -94,6 +109,7 @@ func clear() -> void:
 	_identifier_by_name.clear()
 	_identifier_by_id.clear()
 	_identifier_by_local_id.clear()
+	_sent_ids.clear()
 	_next_id = 0
 
 ## Queue sending the numeric ID of [param node] to [param peer]
@@ -136,6 +152,10 @@ func _queue_for(identifier: _NetworkIdentifier, peer: int) -> void:
 	else:
 		_push_queue[peer][identifier.get_full_name()] = identifier.get_local_id()
 
+	if not _sent_ids.has(peer):
+		_sent_ids[peer] = {}
+	_sent_ids[peer][identifier.get_full_name()] = identifier.get_local_id()
+
 	var queue_size := _push_queue[peer].size() as int
 	if not _has_warned_queue_length and queue_size >= _WARN_QUEUE_SIZE:
 		_has_warned_queue_length = true
@@ -144,8 +164,8 @@ func _queue_for(identifier: _NetworkIdentifier, peer: int) -> void:
 func _register(what: Object, path: String) -> void:
 	if _identifiers.has(what):
 		return
-
-	var identifier := _NetworkIdentifier.new(what, path, _make_id())
+	
+	var identifier := _NetworkIdentifier.new(what, path, _make_id(path))
 	_identifiers[what] = identifier
 	_identifier_by_name[identifier.get_full_name()] = identifier
 	_identifier_by_local_id[identifier.get_local_id()] = identifier
@@ -158,8 +178,11 @@ func _deregister(what: Object) -> void:
 
 	var identifier := _identifiers[what] as _NetworkIdentifier
 	_identifiers.erase(what)
-	_identifier_by_name.erase(identifier.get_full_name())
-	_identifier_by_local_id.erase(identifier.get_local_id())
+	# Another node may have registered under the same name and ID since then
+	if _identifier_by_name.get(identifier.get_full_name()) == identifier:
+		_identifier_by_name.erase(identifier.get_full_name())
+	if _identifier_by_local_id.get(identifier.get_local_id()) == identifier:
+		_identifier_by_local_id.erase(identifier.get_local_id())
 	_erase_from_id_cache(identifier)
 
 func _get_identifier_by_name(full_name: String) -> _NetworkIdentifier:
@@ -168,7 +191,12 @@ func _get_identifier_by_name(full_name: String) -> _NetworkIdentifier:
 func _get_identifier_by_local_id(local_id: int) -> _NetworkIdentifier:
 	return _identifier_by_local_id.get(local_id, null)
 
-func _make_id() -> int:
+func _make_id(full_name: String) -> int:
+	# A peer that received an ID for this name keeps using it, even if the node has been re-created
+	for peer in _sent_ids:
+		if _sent_ids[peer].has(full_name):
+			return _sent_ids[peer][full_name]
+
 	_next_id += 1
 	return _next_id
 
