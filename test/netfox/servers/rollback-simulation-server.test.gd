@@ -76,7 +76,7 @@ func suite() -> void:
 
 			var snapshot := _Snapshot.new(1)
 
-			expect_empty(simulation_server._get_nodes_to_simulate(snapshot))
+			expect_empty(simulation_server._get_nodes_to_simulate(snapshot, 1))
 		)
 
 		test("should simulate with input", func():
@@ -90,7 +90,7 @@ func suite() -> void:
 			snapshot.set_property(input_node, "editor_description", "Test input node")
 			snapshot.set_auth(input_node, true)
 
-			expect_equal(simulation_server._get_nodes_to_simulate(snapshot), [node])
+			expect_equal(simulation_server._get_nodes_to_simulate(snapshot, 1), [node])
 		)
 
 		test("should simulate mutated", func():
@@ -103,8 +103,57 @@ func suite() -> void:
 			var snapshot := _Snapshot.new(1)
 			NetworkRollback.mutate(node)
 
-			expect_equal(simulation_server._get_nodes_to_simulate(snapshot), [node])
+			expect_equal(simulation_server._get_nodes_to_simulate(snapshot, 1), [node])
 		)
+	)
+
+	define("simulate() without input snapshot", func():
+		test("should simulate node that takes no input", func():
+			var node := await get_rewindable_node()
+			simulation_server.register(node._rollback_tick)
+			simulation_server.simulate(0.1, 1)
+			expect_equal(node.ticks, [1])
+		)
+		test("should simulate node with prediction enabled", func():
+			var node := await get_rewindable_node()
+			var input_node := await get_node()
+			simulation_server.register(node._rollback_tick)
+			simulation_server.register_rollback_input_for(node, input_node)
+			simulation_server.set_prediction_enabled_for(node, true)
+			simulation_server.simulate(0.1, 1)
+			expect_equal(node.ticks, [1])
+		)
+		test("should not simulate node that takes input", func():
+			var node := await get_rewindable_node()
+			var input_node := await get_node()
+			simulation_server.register(node._rollback_tick)
+			simulation_server.register_rollback_input_for(node, input_node)
+			simulation_server.simulate(0.1, 1)
+			expect_empty(node.ticks)
+		)
+	)
+
+	define("simulate() with a node leaving mid-tick", func():
+		for free_node in [false, true]:
+			test("should simulate the rest after %s" % ("free()" if free_node else "remove_child()"), func():
+				var nodes := [] as Array[RewindableNode]
+				for i in 3:
+					var node := await get_rewindable_node()
+					node.tree_exiting.connect(simulation_server.deregister_node.bind(node))
+					simulation_server.register(node._rollback_tick)
+					nodes.append(node)
+				var leaving := nodes[1]
+				nodes[0].on_tick = func():
+					leaving.get_parent().remove_child(leaving)
+					if free_node:
+						leaving.free()
+				simulation_server.simulate(0.1, 1)
+				expect_equal(nodes[0].ticks, [1])
+				expect_equal(nodes[2].ticks, [1])
+				if not free_node:
+					expect_empty(leaving.ticks)
+					leaving.free()
+			)
 	)
 
 	define("reset()", func():
@@ -120,8 +169,12 @@ func suite() -> void:
 	)
 
 class RewindableNode extends Node:
-	func _rollback_tick(_dt, _t, _if) -> void:
-		pass
+	var ticks := []
+	var on_tick := func(): pass
+
+	func _rollback_tick(_dt, t, _if) -> void:
+		ticks.append(t)
+		on_tick.call()
 
 	func _to_vest():
 		return "RewindableNode#" + str(get_instance_id())
