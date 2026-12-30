@@ -92,8 +92,8 @@ func erase_peer(peer: int) -> void:
 
 ## Forget the numeric IDs of all peers, while keeping the registered nodes
 ## [br][br]
-## Peer IDs are exchanged per session, so they must not carry over to the 
-## next session without [method erase_peer] being called.
+## Peer IDs are exchanged per session, so they must not carry over to the next
+## one, even for peers that left without [method erase_peer] being called.
 ## Called by [method _NetworkTime.stop].
 func reset() -> void:
 	_push_queue.clear()
@@ -164,7 +164,7 @@ func _queue_for(identifier: _NetworkIdentifier, peer: int) -> void:
 func _register(what: Object, path: String) -> void:
 	if _identifiers.has(what):
 		return
-	
+
 	var identifier := _NetworkIdentifier.new(what, path, _make_id(path))
 	_identifiers[what] = identifier
 	_identifier_by_name[identifier.get_full_name()] = identifier
